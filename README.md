@@ -25,6 +25,9 @@ python train.py --model lstm            # pick another model without editing con
 python train.py --model transformer --model_config model_configs/transformer_big.json --name big
 python train.py --resume runs/<run>     # continue an interrupted run from its last.pt
 
+python train_all.py                     # train every model one after another, then compare
+python train_all.py --models cnn gru --name baseline
+
 python evaluate.py --run runs/<run>                         # best.pt on the test split
 python evaluate.py --run runs/<run> --checkpoint epoch_0100 --split val --save_predictions
 ```
@@ -32,6 +35,12 @@ python evaluate.py --run runs/<run> --checkpoint epoch_0100 --split val --save_p
 Training shows an epoch progress bar (train / val / best loss, learning rate) and a nested
 per-batch bar; one summary line per epoch is also written to `runs/<run>/train.log`.
 When training ends, the best checkpoint is evaluated on the test split automatically.
+
+`train_all.py` runs `train.py` for each model in turn, with the same `config.json` and each
+model's own settings file. Every run gets its normal run directory, tagged with a shared name
+(`all_<date>_<time>` by default). If a model fails, the next one still starts. At the end a
+table of the main test metrics (pose MPJPE, global MPJPE, angle MAE ± std, angular velocity
+and acceleration MAE, contact F1) is printed and saved to `runs/comparison_<tag>.csv`.
 
 ## 3. Project layout
 
@@ -50,7 +59,7 @@ utils/
   plot_utils.py          loss curves, error bar charts, angle traces
   checkpoint_utils.py    save / load / resolve checkpoints
   common.py              config loading, seeding, device
-train.py  evaluate.py
+train.py  evaluate.py  train_all.py
 runs/                    one folder per training run (created automatically)
 ```
 
@@ -74,7 +83,8 @@ runs/                    one folder per training run (created automatically)
 | `early_stopping_patience` | `40` | stop after this many epochs without a better validation loss |
 | `checkpoint_every` | `25` | also save `epoch_XXXX.pt` every N epochs (`0` = off) |
 | `loss.lambda_vel` | `1.0` | weight of the velocity term |
-| `loss.lambda_foot` | `1.0` | weight of the foot-contact term |
+| `loss.lambda_foot` | `1.0` | weight of the foot-skate term |
+| `loss.lambda_contact` | `1.0` | weight of the foot-contact classification (BCE) term |
 | `mixed_precision` | `true` | fp16 autocast on CUDA (ignored on CPU) |
 | `device` | `auto` | `auto`, `cuda`, `cuda:1`, `cpu` |
 | `seed` | `42` | seeds Python/NumPy/PyTorch **and the data split** |
@@ -180,20 +190,28 @@ This matters for the Transformer's positional encoding.
 ## 6. Loss
 
 $$
-L_m = \lVert \hat m - m \rVert_1 + \lambda_{vel}\,\lVert \Delta\hat m - \Delta m \rVert_1 + \lambda_{foot}\,L_{foot}
+L_m = \lVert \hat m - m \rVert_1 + \lambda_{vel}\,\lVert \Delta\hat m - \Delta m \rVert_1 + \lambda_{foot}\,L_{foot} + \lambda_{contact}\,\mathrm{BCE}(\hat c, c)
 $$
 
-* $m$, $\hat m$: normalised 263-dim frames. $\Delta$: difference between consecutive frames.
-  Both L1 terms are averaged over valid frames and measured dims (§5.3).
+* $m$, $\hat m$: normalised 263-dim frames **without** the 4 foot-contact dims. $\Delta$:
+  difference between consecutive frames. Both L1 terms are averaged over valid frames and
+  measured dims (§5.3).
+* **Foot contacts** (dims 259–262: L ankle, L ball of foot, R ankle, R ball of foot) are binary,
+  so they are trained as a classification target. The model's outputs for these 4 dims are
+  **logits** $\hat c$, trained with binary cross-entropy against the 0/1 labels $c$. At
+  inference `output_to_motion()` (in `utils/motion_utils.py`) turns them into 0/1 labels
+  (sigmoid > 0.5), so predictions are valid HumanML3D vectors.
+  The labels follow HumanML3D's rule: contact = 1 when the joint moves less than 0.002 m²
+  (squared distance) between frames, i.e. slower than ≈ 0.89 m/s.
 * $L_{foot}$: mean L1 speed (m/s) of the four foot joints (L/R ankle, L/R ball of foot) in the
   **predicted** motion, at frames where the **ground-truth** contact label is 1. Joints are
   recovered from the de-normalised prediction (root trajectory integrated), so the term
   penalises foot sliding caused by the root motion as well as by the pose.
-  Note: the ground truth itself scores ≈ 0.24 m/s on this term, because the contact labels
-  are threshold-based and the ball-of-foot joint moves during heel-off. It acts as a
+  Note: the ground truth itself scores ≈ 0.2 m/s on this term, because the contact threshold
+  above is loose (a foot moving at up to ≈ 0.89 m/s counts as in contact). It acts as a
   regulariser, and its minimum is not 0 for real motion.
 
-The loss plots show all three terms for train and val (`loss.png`).
+The loss plots show every term for train and val (`loss.png`).
 
 ## 7. Evaluation metrics
 
@@ -210,6 +228,7 @@ errors are comparable across subjects but are not in each subject's true body si
 | **Joint angle MAE** `angle_deg` | Sagittal flexion angles of hip, knee and ankle (L and R), from the joint positions (see below). |
 | **Angular velocity MAE** `ang_vel_deg_s` | Error of the first difference of each angle × 20 fps (deg/s). |
 | **Angular acceleration MAE** `ang_acc_deg_s2` | Error of the second difference × 20² (deg/s²). Sensitive to jitter. |
+| **Foot contact** `contact` | Accuracy, precision, recall and F1 of the predicted 0/1 contact labels, per foot joint and overall, plus `gt_contact_rate` (see below). |
 
 **Joint angles.** For every frame a body frame is built: *lateral* = L_hip − R_hip,
 *up* = vertical (orthogonalised against lateral), *forward* = lateral × up. Segments are
@@ -231,28 +250,36 @@ mean (MAE) and standard deviation of that pool are reported. Groups: **overall**
 **by class** (healthy / stroke) and **by sub-dataset**. Mirrored clips are included when
 `use_mirrored` is true.
 
+**Foot contact scores** are computed from the confusion counts pooled over all frames of a
+group, so they have no ± std. `gt_contact_rate` is the fraction of frames labelled contact,
+which equals the accuracy of always predicting "contact". Contact frames dominate slow gait
+(≈ 80 % of the 10KH/10KS test frames), so **compare accuracy against `gt_contact_rate`**, or
+use F1, rather than reading accuracy on its own.
+
 ## 8. Run outputs
 
 ```
 runs/<model>_<date>_<time>[_name]/
   config.json  model_config.json     exact settings used
   split.json  norm_stats.npz         data split and training-set normalisation
-  train.log  history.csv  loss.png   per-epoch losses (total, rec, vel, foot), lr, time
+  train.log  history.csv  loss.png   per-epoch losses (total, rec, vel, foot, contact), lr, time
   checkpoints/
     best.pt                          lowest validation loss of this run (weights only)
     last.pt                          latest epoch, full state (used by --resume)
     epoch_XXXX.pt                    every `checkpoint_every` epochs, full state
   eval_test_best/                    written at the end of training / by evaluate.py
     metrics.txt  metrics.json        overall / by class / by sub-dataset, mean ± std
-    per_clip.csv                     mean errors per clip
+    per_clip.csv                     mean errors + contact accuracy / F1 per clip
     angle_errors.png                 angle, velocity, acceleration MAE ± std per joint
     example_<clip>.png               predicted vs true angle traces (median-error clip per class)
     predictions.npz                  (with --save_predictions) predicted 263-dim motion per clip
+                                     (de-normalised, contacts as 0/1)
 ```
 
 ## 9. Adding a model
 
 1. Create `models/<name>.py` with `build(in_dim, out_dim, **settings) -> nn.Module`, whose
-   `forward(x, valid)` maps `x [B, T, 120]` and `valid [B, T]` (bool, padding at the end) to `[B, T, 263]`.
+   `forward(x, valid)` maps `x [B, T, 120]` and `valid [B, T]` (bool, padding at the end) to `[B, T, 263]`
+   (normalised motion, with logits in the 4 contact dims; a plain linear output head does this).
 2. Register it in `MODELS` in `models/__init__.py`.
 3. Add `model_configs/<name>.json` with `model` and `optim` sections.

@@ -150,6 +150,20 @@ def joint_angles(joints):
     return torch.rad2deg(ang)
 
 
+# --------------------------------------------------------------------------- model output
+def output_to_motion(out, mean, std, threshold=0.5):
+    """Model output [..., 263] -> de-normalised HumanML3D vector [..., 263].
+
+    All dims are de-normalised except the 4 foot-contact dims, which the models output as
+    logits: they become binary 0/1 labels (sigmoid(logit) > threshold), as in HumanML3D.
+    """
+    mean = torch.as_tensor(mean, dtype=out.dtype, device=out.device)
+    std = torch.as_tensor(std, dtype=out.dtype, device=out.device)
+    motion = out * std + mean
+    contact = (torch.sigmoid(out[..., CONTACT]) > threshold).to(out.dtype)
+    return torch.cat([motion[..., :CONTACT.start], contact, motion[..., CONTACT.stop:]], dim=-1)
+
+
 # --------------------------------------------------------------------------- masks
 def joint_mask_from_motion(data):
     """Bool [22]: joints actually measured in this clip.

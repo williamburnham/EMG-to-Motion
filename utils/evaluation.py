@@ -7,8 +7,9 @@ import numpy as np
 import torch
 from tqdm import tqdm
 
-from .data_utils import denormalise_motion, emg_features
+from .data_utils import emg_features
 from .metrics import aggregate, clip_errors, format_summary, per_clip_rows
+from .motion_utils import output_to_motion
 
 
 @torch.no_grad()
@@ -18,7 +19,7 @@ def predict_clip(model, x, window, device, hop=None):
     x: [T, D] numpy EMG features. Windows of `window` frames with hop `window // 2`
     are predicted in one batch and blended with triangular weights, so every model
     (including the Transformer) only ever sees sequences of the length it was trained on.
-    Returns normalised motion [T, 263] (torch, on device).
+    Returns the raw model output [T, 263] (normalised motion; contact dims are logits).
     """
     T = len(x)
     hop = hop or max(1, window // 2)
@@ -52,7 +53,8 @@ def evaluate_samples(model, samples, stats, window, device, desc="Evaluating"):
     metas, errs, preds = [], [], {}
     for s in tqdm(samples, desc=desc, unit="clip", dynamic_ncols=True, leave=False):
         x = emg_features(s, stats)
-        p = denormalise_motion(predict_clip(model, x, window, device), stats)
+        p = output_to_motion(predict_clip(model, x, window, device),
+                             stats["motion_mean"], stats["motion_std"])
         g = torch.from_numpy(s["motion"]).to(device)
         errs.append(clip_errors(p, g, s["joint_mask"]))
         metas.append(s["meta"])

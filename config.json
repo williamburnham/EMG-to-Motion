@@ -18,7 +18,8 @@
   "checkpoint_every": 25,
   "loss": {
     "lambda_vel": 1.0,
-    "lambda_foot": 1.0
+    "lambda_foot": 1.0,
+    "lambda_contact": 1.0
   },
 
   "mixed_precision": true,

@@ -27,7 +27,7 @@ from utils.losses import MotionLoss
 from utils.motion_utils import MOTION_DIM
 from utils.plot_utils import plot_losses
 
-LOSS_KEYS = ["total", "rec", "vel", "foot"]
+LOSS_KEYS = ["total", "rec", "vel", "foot", "contact"]
 
 
 def run_epoch(model, loader, loss_fn, device, optimizer=None, scaler=None, amp=False,
@@ -139,8 +139,8 @@ def main():
         patience=oc.get("scheduler_patience", 10))
     scaler = torch.amp.GradScaler(device.type, enabled=amp)
     lc = cfg["loss"]
-    loss_fn = MotionLoss(stats["motion_mean"], stats["motion_std"],
-                         lc["lambda_vel"], lc["lambda_foot"]).to(device)
+    loss_fn = MotionLoss(stats["motion_mean"], stats["motion_std"], lc["lambda_vel"],
+                         lc["lambda_foot"], lc.get("lambda_contact", 1.0)).to(device)
 
     start_epoch, best_val, bad_epochs, history = 1, float("inf"), 0, []
     ckpt_dir = os.path.join(run_dir, "checkpoints")
@@ -189,7 +189,7 @@ def main():
         bar.set_postfix(train=f"{tr['total']:.4f}", val=f"{va['total']:.4f}", best=f"{best_val:.4f}",
                         lr=f"{lr:.1e}")
         log(f"epoch {epoch:4d} | train {tr['total']:.4f} (rec {tr['rec']:.4f} vel {tr['vel']:.4f} "
-            f"foot {tr['foot']:.4f}) | val {va['total']:.4f} | lr {lr:.1e} | {rec['time_s']:.1f}s"
+            f"foot {tr['foot']:.4f} contact {tr['contact']:.4f}) | val {va['total']:.4f} | lr {lr:.1e} | {rec['time_s']:.1f}s"
             + ("  * best" if improved else ""))
         if bad_epochs >= patience:
             log(f"Early stopping: no val improvement for {patience} epochs")

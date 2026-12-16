@@ -21,11 +21,14 @@ plt.rcParams.update({
 
 
 def plot_losses(history, path):
-    """history: list of per-epoch dicts with train_/val_ {total, rec, vel, foot} and lr."""
+    """history: list of per-epoch dicts with train_/val_ {total, rec, vel, foot, contact} and lr."""
     ep = [h["epoch"] for h in history]
-    fig, axes = plt.subplots(1, 4, figsize=(17, 3.8))
-    for ax, key, title in zip(axes, ["total", "rec", "vel", "foot"],
-                              ["Total loss", "Reconstruction (L1)", "Velocity (L1)", "Foot contact [m/s]"]):
+    keys = [k for k in ["total", "rec", "vel", "foot", "contact"] if f"train_{k}" in history[0]]
+    titles = {"total": "Total loss", "rec": "Reconstruction (L1)", "vel": "Velocity (L1)",
+              "foot": "Foot skate [m/s]", "contact": "Foot contact (BCE)"}
+    fig, axes = plt.subplots(1, len(keys), figsize=(4.2 * len(keys), 3.8))
+    for ax, key in zip(axes, keys):
+        title = titles[key]
         ax.plot(ep, [h[f"train_{key}"] for h in history], color=C1, label="train")
         ax.plot(ep, [h[f"val_{key}"] for h in history], color=C2, label="val")
         ax.set_title(title)
