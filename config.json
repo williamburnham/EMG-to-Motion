@@ -1,0 +1,28 @@
+{
+  "data_dir": "../../MoE3D_release/ElMo3D/dataset_build/gait_healthy_and_stroke",
+  "model": "transformer",
+  "model_config": null,
+
+  "split": {
+    "mode": "subdataset",
+    "test_subdatasets": ["10KH", "10KS"],
+    "val_fraction": 0.15,
+    "test_fraction": 0.15
+  },
+  "use_mirrored": true,
+  "window_frames": 40,
+
+  "epochs": 300,
+  "batch_size": 64,
+  "early_stopping_patience": 40,
+  "checkpoint_every": 25,
+  "loss": {
+    "lambda_vel": 1.0,
+    "lambda_foot": 1.0
+  },
+
+  "mixed_precision": true,
+  "device": "auto",
+  "seed": 42,
+  "output_dir": "runs"
+}

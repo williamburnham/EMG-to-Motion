@@ -1,0 +1,17 @@
+{
+  "model": {
+    "hidden": 256,
+    "num_blocks": 6,
+    "kernel_size": 5,
+    "dilation_growth": 2,
+    "dilation_cycle": 4,
+    "dropout": 0.1
+  },
+  "optim": {
+    "lr": 0.0003,
+    "weight_decay": 0.0001,
+    "grad_clip": 1.0,
+    "scheduler_factor": 0.5,
+    "scheduler_patience": 10
+  }
+}

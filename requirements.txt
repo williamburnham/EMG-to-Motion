@@ -1,0 +1,7 @@
+# Python >= 3.10
+# For GPU training install the CUDA build of PyTorch first (see README), e.g.
+#   pip install torch --index-url https://download.pytorch.org/whl/cu121
+torch>=2.3
+numpy>=1.24
+matplotlib>=3.7
+tqdm>=4.65

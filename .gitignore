@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environments
+.venv/
+venv/
+env/
+.env
+
+# Training outputs (checkpoints, plots, metrics, predictions)
+runs/
+*.pt
+*.pth
+*.ckpt
+*.tmp
+*.log
+
+# Data (the ElMo3D dataset lives outside this repo; keep stray copies out)
+data/
+*.npy
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
