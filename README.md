@@ -28,6 +28,10 @@ python train.py --resume runs/<run>     # continue an interrupted run from its l
 python train_all.py                     # train every model one after another, then compare
 python train_all.py --models cnn gru --name baseline
 
+python sample.py --run runs/<run>                       # generate + animate 3 random test clips
+python sample.py --run runs/<run> --clips 10KS-Strk-GaitGr-0006-0101 --view global
+python sample.py --run runs/<run> --emg my_recording.npy  # your own EMG (no ground truth)
+
 python evaluate.py --run runs/<run>                         # best.pt on the test split
 python evaluate.py --run runs/<run> --checkpoint epoch_0100 --split val --save_predictions
 ```
@@ -59,7 +63,7 @@ utils/
   plot_utils.py          loss curves, error bar charts, angle traces
   checkpoint_utils.py    save / load / resolve checkpoints
   common.py              config loading, seeding, device
-train.py  evaluate.py  train_all.py
+train.py  evaluate.py  train_all.py  sample.py
 runs/                    one folder per training run (created automatically)
 ```
 
@@ -276,7 +280,40 @@ runs/<model>_<date>_<time>[_name]/
                                      (de-normalised, contacts as 0/1)
 ```
 
-## 9. Adding a model
+## 9. Generating motion (`sample.py`)
+
+`sample.py` runs a trained model on EMG and saves the generated motion, plus a video of it.
+The models are deterministic, so the same EMG always gives the same motion.
+
+**What to generate** (pick one; the default is 3 random clips from the test split):
+* `--split test|val|train --n N --seed S`: random clips from a split of that run. Mirrored
+  clips are skipped unless you pass `--include_mirrored`.
+* `--clips NAME [NAME ...]`: specific dataset clips. Clips from the run's training split are
+  marked `train` in the summary, because their errors are optimistic.
+* `--emg FILE [FILE ...]`: your own EMG, with no ground truth. It must be preprocessed like the
+  dataset: processed envelope in µV, `[20, N]` channels-first at 100 Hz, in the ElMo3D channel
+  order (§5.1), with all-zero rows for unrecorded channels. `.npz` files need `emg` (and `fs`).
+
+**Output**, in `runs/<run>/samples_<checkpoint>/` (or `--out`):
+
+```
+new_joint_vecs/<name>.npy   predicted 263-dim motion (de-normalised, contacts 0/1)
+new_joints/<name>.npy       predicted global joint positions [T, 22, 3], metres
+<name>.mp4                  skeleton (predicted orange over ground-truth blue) + 6 angle traces
+<name>_angles.png           predicted vs true hip / knee / ankle angles (dataset clips only)
+```
+
+The ground-truth skeleton is drawn only up to its first unmeasured joint. For 10KH/10KS that
+means legs and pelvis only. `--view local` (default) shows the pose in place; `--view global` follows
+the integrated trajectory, so drift is visible. `--format gif` writes GIFs instead of MP4 (MP4
+needs ffmpeg). `--no_video` skips rendering, which takes about 0.3 s per frame (≈ 1 min
+for a 195-frame clip).
+
+The `new_joints` files use the dataset's own layout, so ElMo3D's viewer can play them, and it
+pairs the EMG by clip name:
+`python visualise_tool.py runs/<run>/samples_best/new_joints/<name>.npy`.
+
+## 10. Adding a model
 
 1. Create `models/<name>.py` with `build(in_dim, out_dim, **settings) -> nn.Module`, whose
    `forward(x, valid)` maps `x [B, T, 120]` and `valid [B, T]` (bool, padding at the end) to `[B, T, 263]`

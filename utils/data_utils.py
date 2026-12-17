@@ -60,19 +60,33 @@ def list_pairs(data_dir, use_mirrored=True):
     return names
 
 
-def load_sample(data_dir, name):
-    motion = np.load(os.path.join(data_dir, "motion", "new_joint_vecs", name + ".npy")).astype(np.float32)
-    emg = np.load(os.path.join(data_dir, "emg", name + ".npy")).astype(np.float32)  # [20, N]
-    T = motion.shape[0]
-    # The 263-dim vector has T = (original frames - 1); the EMG covers all original frames,
-    # i.e. N = 5 * (T + 1). Keep the first 5*T samples so EMG sample block t <-> frame t.
+def emg_to_frames(emg, T=None):
+    """Processed EMG [20, N] at 100 Hz -> ([T, 5, 20] float32, channel mask [20] bool).
+
+    T defaults to N // 5 (whole frames only). A channel that is all zeros is 'unrecorded'.
+    """
+    emg = np.asarray(emg, dtype=np.float32)
+    if emg.ndim != 2 or emg.shape[0] != N_EMG:
+        raise ValueError(f"EMG must be [{N_EMG}, N] (channels first), got {emg.shape}")
+    T = emg.shape[1] // EMG_PER_FRAME if T is None else T
     need = EMG_PER_FRAME * T
     if emg.shape[1] < need:
-        raise ValueError(f"{name}: EMG has {emg.shape[1]} samples, need >= {need}")
-    emg = emg[:, :need].T.reshape(T, EMG_PER_FRAME, N_EMG)  # [T, 5, 20]
-    emg_mask = ~np.all(emg == 0, axis=(0, 1))
+        raise ValueError(f"EMG has {emg.shape[1]} samples, need >= {need}")
+    frames = np.ascontiguousarray(emg[:, :need].T.reshape(T, EMG_PER_FRAME, N_EMG))
+    return frames, ~np.all(frames == 0, axis=(0, 1))
+
+
+def load_sample(data_dir, name):
+    motion = np.load(os.path.join(data_dir, "motion", "new_joint_vecs", name + ".npy")).astype(np.float32)
+    emg = np.load(os.path.join(data_dir, "emg", name + ".npy"))  # [20, N]
+    # The 263-dim vector has T = (original frames - 1); the EMG covers all original frames,
+    # i.e. N = 5 * (T + 1). Keep the first 5*T samples so EMG sample block t <-> frame t.
+    try:
+        emg, emg_mask = emg_to_frames(emg, motion.shape[0])
+    except ValueError as e:
+        raise ValueError(f"{name}: {e}") from e
     joint_mask = joint_mask_from_motion(torch.from_numpy(motion)).numpy()
-    return {"name": name, "meta": parse_name(name), "emg": np.ascontiguousarray(emg),
+    return {"name": name, "meta": parse_name(name), "emg": emg,
             "motion": motion, "emg_mask": emg_mask, "joint_mask": joint_mask}
 
 
